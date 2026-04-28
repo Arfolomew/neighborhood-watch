@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Neighborhood Watch</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.min.js"></script>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <!-- Loading Screen -->
+    <div id="loading-screen">
+        <div id="loading-content">
+            <h1 id="game-title">NEIGHBORHOOD<br>WATCH</h1>
+            <p id="game-subtitle">Pilot your drone. Photograph violations. Beat the clock.</p>
+            <div id="instructions">
+                <div class="key-group">
+                    <span class="key">WASD</span> <span class="key-label">fly</span>
+                    <span class="key">SPACE</span> <span class="key-label">up</span>
+                    <span class="key">SHIFT</span> <span class="key-label">down</span>
+                    <span class="key">CLICK</span> <span class="key-label">photograph</span>
+                </div>
+            </div>
+            <button id="btn-start">START PATROL</button>
+        </div>
+    </div>
+
+    <!-- Countdown Overlay -->
+    <div id="countdown-overlay" class="hidden">
+        <div id="countdown-number">3</div>
+    </div>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+        <div id="hud-timer">1:00</div>
+        <div id="hud-score">VIOLATIONS: 0</div>
+        <div id="hud-prompt" class="hidden">CLICK TO PHOTOGRAPH</div>
+        <div id="hud-time-bonus" class="hidden">+5s</div>
+    </div>
+
+    <!-- Photo Overlay -->
+    <div id="photo-overlay" class="hidden">
+        <div id="photo-frame">
+            <img id="photo-image" src="" alt="Violation">
+            <div id="photo-label"></div>
+        </div>
+        <div id="photo-snap">SNAP!</div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameover-screen" class="hidden">
+        <h1>PATROL OVER</h1>
+        <div id="final-score"></div>
+        <div id="score-breakdown"></div>
+        <button id="btn-retry">PATROL AGAIN</button>
+    </div>
+
+    <!-- White Flash -->
+    <div id="white-flash" class="hidden"></div>
+
+    <!-- Red Vignette -->
+    <div id="red-vignette" class="hidden"></div>
+
+    <!-- Mobile Controls -->
+    <div id="mobile-controls" class="hidden">
+        <div id="joystick-zone"></div>
+        <div id="mobile-buttons">
+            <button id="btn-up" class="mobile-btn">▲</button>
+            <button id="btn-photo" class="mobile-btn">📷</button>
+            <button id="btn-down" class="mobile-btn">▼</button>
+        </div>
+    </div>
+
+    <!-- Minimap Canvas -->
+    <canvas id="minimap" width="160" height="160"></canvas>
+
+    <!-- Game Container -->
+    <div id="game-container"></div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>

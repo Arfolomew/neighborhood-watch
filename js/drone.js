@@ -4,9 +4,9 @@ import * as THREE from 'three';
 import { lerp, clamp } from './utils.js';
 
 const DRONE_SPEED = 12;
-const DRONE_ASCEND_SPEED = 6;
-const DRONE_DESCEND_SPEED = 8;
-const DRONE_ACCEL = 8;
+const DRONE_ASCEND_SPEED = 7;
+const DRONE_DESCEND_SPEED = 9;
+const DRONE_ACCEL = 5;
 const DRONE_DRAG = 4;
 const MIN_ALTITUDE = 3;
 const MAX_ALTITUDE = 40;
@@ -15,6 +15,9 @@ const DRONE_TILT_MAX = 0.3;
 const CAMERA_DISTANCE = 8;
 const CAMERA_HEIGHT = 4;
 const CAMERA_LERP = 0.08;
+
+// Reusable vector — avoid per-frame allocation in updateCamera
+const _camTarget = new THREE.Vector3();
 
 export class PlayerDrone {
     constructor(scene, camera) {
@@ -31,21 +34,23 @@ export class PlayerDrone {
         this.mesh = this.createMesh();
         this.mesh.rotation.order = 'YXZ'; // yaw first, then pitch/roll in local frame
         this.mesh.position.copy(this.position);
+        // Put drone on layer 1 ONLY so it renders on unfiltered canvas, not the filtered one
+        this.mesh.traverse(obj => { obj.layers.set(1); });
         scene.add(this.mesh);
     }
 
     createMesh() {
         const group = new THREE.Group();
 
-        // Body
+        // Body — dark black
         const bodyGeo = new THREE.BoxGeometry(0.8, 0.15, 0.8);
-        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, metalness: 0.6, roughness: 0.3 });
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, metalness: 0.5, roughness: 0.3 });
         const body = new THREE.Mesh(bodyGeo, bodyMat);
         group.add(body);
 
         // Arms (4 diagonal)
         const armGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6);
-        const armMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
+        const armMat = new THREE.MeshStandardMaterial({ color: 0x222222 });
         const armPositions = [
             { x: 0.35, z: 0.35, rot: Math.PI / 4 },
             { x: -0.35, z: 0.35, rot: -Math.PI / 4 },
@@ -95,6 +100,11 @@ export class PlayerDrone {
         this.ledMesh.position.set(0, 0.12, 0);
         group.add(this.ledMesh);
 
+        this.beaconTime = 0;
+
+        // Scale up for visibility
+        group.scale.setScalar(1.4);
+
         return group;
     }
 
@@ -121,6 +131,7 @@ export class PlayerDrone {
         // Spin rotors always
         this.rotorAngle += dt * 30;
         this.rotors.forEach(r => { r.rotation.z = this.rotorAngle; });
+
 
         // Liftoff phase
         if (this.isLifting) {
@@ -150,12 +161,13 @@ export class PlayerDrone {
         }
 
         // Normal flight — camera-relative movement
-        // Camera forward = (sin(yaw), cos(yaw)), camera right = (cos(yaw), -sin(yaw))
-        // W/Up = dz=-1 should go forward, D/Right = dx=1 should go right
+        // Strafe (left/right) is gentler than forward/back for subtle turning
+        const strafeFactor = 0.4;
+        const speedMult = input.boost ? 2.0 : 1.0;
         const sinYaw = Math.sin(this.cameraYaw);
         const cosYaw = Math.cos(this.cameraYaw);
-        const targetVx = (-input.dx * cosYaw - input.dz * sinYaw) * DRONE_SPEED;
-        const targetVz = (input.dx * sinYaw - input.dz * cosYaw) * DRONE_SPEED;
+        const targetVx = (-input.dx * strafeFactor * cosYaw - input.dz * sinYaw) * DRONE_SPEED * speedMult;
+        const targetVz = (input.dx * strafeFactor * sinYaw - input.dz * cosYaw) * DRONE_SPEED * speedMult;
 
         // Smooth acceleration
         this.velocity.x += (targetVx - this.velocity.x) * DRONE_ACCEL * dt;
@@ -181,46 +193,51 @@ export class PlayerDrone {
         this.position.z += this.velocity.z * dt;
         this.position.y = clamp(this.position.y + this.velocity.y * dt, MIN_ALTITUDE, MAX_ALTITUDE);
 
-        // Yaw drone to face movement direction
+        // Yaw drone to face movement direction — any time moving
         const speed = Math.sqrt(this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z);
         if (speed > 0.5) {
             const targetYaw = Math.atan2(this.velocity.x, this.velocity.z);
-            // Smooth yaw rotation (handle wrapping)
             let diff = targetYaw - this.mesh.rotation.y;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
-            this.mesh.rotation.y += diff * 0.06;
+            // Gentler turning at low speed, full rate at cruising speed
+            const speedScale = clamp(speed / 5, 0.15, 1);
+            this.mesh.rotation.y += diff * Math.min(0.08 * speedScale * dt * 60, 1);
         }
 
-        // Tilt in drone's local frame (YXZ order: yaw applied first, so X/Z are local)
+        // Tilt in drone's local frame
         const heading = this.mesh.rotation.y;
         const forwardSpeed = this.velocity.x * Math.sin(heading) + this.velocity.z * Math.cos(heading);
         const lateralSpeed = this.velocity.x * Math.cos(heading) - this.velocity.z * Math.sin(heading);
-        this.mesh.rotation.x = lerp(this.mesh.rotation.x, forwardSpeed * 0.02, 0.1);
-        this.mesh.rotation.z = lerp(this.mesh.rotation.z, -lateralSpeed * 0.02, 0.1);
+        const tiltLerp = 1 - Math.exp(-8 * dt);
+        this.mesh.rotation.x = lerp(this.mesh.rotation.x, forwardSpeed * 0.02, tiltLerp);
+        this.mesh.rotation.z = lerp(this.mesh.rotation.z, -lateralSpeed * 0.02, tiltLerp);
 
         this.mesh.position.copy(this.position);
-        this.updateCamera(dt);
+        this.updateCamera(dt, input);
         return true;
     }
 
-    updateCamera(dt) {
-        // Camera follows behind the drone's facing direction
+    updateCamera(dt, input) {
+        // Camera tracks movement direction any time drone is moving
         const speed = Math.sqrt(this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z);
         if (speed > 0.5) {
             const heading = Math.atan2(this.velocity.x, this.velocity.z);
-            // Much faster camera follow so it stays behind the drone
             let diff = heading - this.cameraYaw;
             while (diff > Math.PI) diff -= Math.PI * 2;
             while (diff < -Math.PI) diff += Math.PI * 2;
-            this.cameraYaw += diff * 0.08;
+            // Gentler camera tracking at low speed so tapping left/right doesn't overturn
+            const speedScale = clamp(speed / 5, 0.15, 1);
+            this.cameraYaw += diff * Math.min(0.03 * speedScale * dt * 60, 1);
         }
 
         const camX = this.position.x - Math.sin(this.cameraYaw) * CAMERA_DISTANCE;
         const camY = this.position.y + CAMERA_HEIGHT;
         const camZ = this.position.z - Math.cos(this.cameraYaw) * CAMERA_DISTANCE;
 
-        this.camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.1);
+        const camLerp = 1 - Math.exp(-6 * dt);
+        _camTarget.set(camX, camY, camZ);
+        this.camera.position.lerp(_camTarget, camLerp);
         this.camera.lookAt(this.position.x, this.position.y, this.position.z);
     }
 

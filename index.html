@@ -4,7 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
     <title>Neighborhood Watch</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Anton&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/style.css">
+    <script async src="https://vibej.am/2026/widget.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/howler@2.2.4/dist/howler.min.js"></script>
     <script type="importmap">
     {
@@ -20,17 +24,34 @@
     <div id="loading-screen">
         <div id="loading-content">
             <h1 id="game-title">NEIGHBORHOOD<br>WATCH</h1>
-            <p id="game-subtitle">Pilot your drone. Photograph violations. Beat the clock.</p>
-            <div id="instructions">
+            <p id="game-subtitle">They're watching everything. Disable the surveillance network before time runs out.</p>
+            <div id="instructions" class="desktop-only">
                 <div class="key-group">
-                    <span class="key">WASD</span> <span class="key-label">fly</span>
-                    <span class="key">SPACE</span> <span class="key-label">up</span>
-                    <span class="key">SHIFT</span> <span class="key-label">down</span>
-                    <span class="key">CLICK</span> <span class="key-label">photograph</span>
+                    <span class="key">SPACE</span> <span class="key-label">forward</span>
+                    <span class="key">SHIFT</span> <span class="key-label">backward</span>
+                    <span class="key">←→</span> <span class="key-label">turn</span>
+                    <span class="key">↑↓</span> <span class="key-label">altitude</span>
+                    <span class="key">F</span> <span class="key-label">fire</span>
                 </div>
             </div>
-            <button id="btn-start">START PATROL</button>
+            <div id="mobile-instructions" style="display:none;">
+                <div class="key-group">
+                    <span class="key">▲ ▼</span> <span class="key-label">move</span>
+                    <span class="key">FIRE</span> <span class="key-label">shoot</span>
+                    <span class="key">DRAG</span> <span class="key-label">steer + altitude</span>
+                </div>
+            </div>
+            <div id="username-row">
+                <input id="username-input" type="text" maxlength="20" placeholder="ENTER CALLSIGN" autocomplete="off" spellcheck="false">
+            </div>
+            <button id="btn-start">DISABLE THE NETWORK</button>
         </div>
+    </div>
+
+    <!-- Level Intro Overlay -->
+    <div id="level-intro" class="hidden">
+        <div id="level-name">DISABLE THE SURVEILLANCE</div>
+        <div id="level-subtitle">FIND AND DESTROY SURVEILLANCE TARGETS</div>
     </div>
 
     <!-- Countdown Overlay -->
@@ -38,29 +59,74 @@
         <div id="countdown-number">3</div>
     </div>
 
+    <!-- Crosshair -->
+    <div id="crosshair" class="hidden">+</div>
+
     <!-- HUD -->
     <div id="hud" class="hidden">
-        <div id="hud-timer">1:00</div>
-        <div id="hud-score">VIOLATIONS: 0</div>
-        <div id="hud-prompt" class="hidden">CLICK TO PHOTOGRAPH</div>
-        <div id="hud-time-bonus" class="hidden">+5s</div>
+        <div id="hud-left">
+            <div id="hud-timer-row">
+                <div id="hud-timer">3:00</div>
+                <button id="settings-btn" title="Audio Settings">
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg">
+                        <!-- Speaker body -->
+                        <polygon points="3,9 3,15 7,15 12,19 12,5 7,9" fill="currentColor"/>
+                        <!-- Sound waves -->
+                        <path d="M15 8.5 C16.5 9.8 16.5 14.2 15 15.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+                        <path d="M17.5 6 C20 8.5 20 15.5 17.5 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/>
+                    </svg>
+                </button>
+            </div>
+            <div id="target-counter">TARGETS: 0 / 55</div>
+        </div>
+        <div id="hud-right">
+            <div id="hud-score">0</div>
+        </div>
+        <div id="audio-panel" class="hidden">
+            <div id="audio-panel-header">AUDIO SYS</div>
+            <div id="audio-panel-body">
+                <div id="track-info">
+                    <div id="track-title">BURN IT DOWN</div>
+                    <div id="track-credit">Claude Code / Suno Collaboration</div>
+                </div>
+                <div class="audio-row">
+                    <span class="audio-label">MUSIC</span>
+                    <input type="range" id="music-vol" class="vol-slider" min="0" max="100" value="40">
+                    <span class="vol-value" id="music-vol-val">40</span>
+                </div>
+                <div class="audio-row">
+                    <span class="audio-label">SFX</span>
+                    <input type="range" id="sfx-vol" class="vol-slider" min="0" max="100" value="10">
+                    <span class="vol-value" id="sfx-vol-val">10</span>
+                </div>
+            </div>
+        </div>
+        <div id="hud-prompt" class="hidden"></div>
+        <div id="hud-time-bonus" class="hidden">+100</div>
+        <div id="combo-display" class="hidden">COMBO x2</div>
     </div>
 
-    <!-- Photo Overlay -->
-    <div id="photo-overlay" class="hidden">
-        <div id="photo-frame">
-            <img id="photo-image" src="" alt="Violation">
-            <div id="photo-label"></div>
-        </div>
-        <div id="photo-snap">SNAP!</div>
+    <!-- Heat Bar -->
+    <div id="heat-bar" class="hidden">
+        <div id="heat-fill"></div>
     </div>
 
     <!-- Game Over Screen -->
     <div id="gameover-screen" class="hidden">
-        <h1>PATROL OVER</h1>
+        <h1>VIVE LA RÉSISTANCE</h1>
         <div id="final-score"></div>
         <div id="score-breakdown"></div>
-        <button id="btn-retry">PATROL AGAIN</button>
+        <div id="leaderboard"></div>
+        <button id="btn-retry">TRY AGAIN</button>
+    </div>
+
+    <!-- Victory Screen -->
+    <div id="victory-screen" class="hidden">
+        <h1>FREEDOM RESTORED</h1>
+        <p>ALL ZONES LIBERATED</p>
+        <p id="victory-score">0</p>
+        <p>THE NEIGHBORHOOD IS FREE</p>
+        <button id="btn-play-again" onclick="location.reload()">PLAY AGAIN</button>
     </div>
 
     <!-- White Flash -->
@@ -69,13 +135,29 @@
     <!-- Red Vignette -->
     <div id="red-vignette" class="hidden"></div>
 
+    <!-- Portrait Orientation Warning -->
+    <div id="rotate-prompt" class="hidden">
+        <div id="rotate-icon">📱</div>
+        <div id="rotate-text">ROTATE DEVICE TO LANDSCAPE</div>
+    </div>
+
+    <!-- Fullscreen Button -->
+    <button id="fullscreen-btn" class="hidden">FULLSCREEN</button>
+
     <!-- Mobile Controls -->
     <div id="mobile-controls" class="hidden">
-        <div id="joystick-zone"></div>
-        <div id="mobile-buttons">
-            <button id="btn-up" class="mobile-btn">▲</button>
-            <button id="btn-photo" class="mobile-btn">📷</button>
-            <button id="btn-down" class="mobile-btn">▼</button>
+        <div id="mobile-left">
+            <div id="move-zone">
+                <div id="move-indicator"></div>
+                <div id="move-label">MOVE</div>
+            </div>
+        </div>
+        <div id="mobile-right">
+            <button id="btn-fire" class="mobile-btn mobile-fire-btn">FIRE</button>
+            <div id="dpad-zone">
+                <div id="dpad-indicator"></div>
+                <div id="dpad-label">STEER</div>
+            </div>
         </div>
     </div>
 

@@ -1,7 +1,14 @@
 // Procedural neighborhood generation - chunk-based suburb with houses, trees, roads, cars
 
 import * as THREE from 'three';
-import { seededRandom, randRange } from './utils.js';
+import { seededRandom, randRange, distance2D } from './utils.js';
+
+// Tinting disabled — full color from startup
+const TINT_AMOUNT = 0;
+
+function applyTint(mat, amount) {
+    // No-op: tinting disabled
+}
 
 const CHUNK_SIZE = 45;
 const RENDER_DISTANCE = 4; // chunks in each direction
@@ -48,13 +55,121 @@ const SHUTTER_COLORS = [
     0x5A3A2A, // mocha
 ];
 
+// No textures — flat-shaded stylized look
+
+// --- Rounded car geometry builders ---
+// Each builds a side-profile Shape and extrudes it for width.
+// Profile is in the Y-Z plane (Y=up, Z=length), extruded along X.
+
+function extrudeSideProfile(shape, width) {
+    const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: width,
+        bevelEnabled: false,
+    });
+    // Shape is drawn in X-Y, extruded along Z.
+    // After extrusion: X=length, Y=height, Z=width.
+    // We need: X=width, Y=height, Z=length (to match old BoxGeometry layout).
+    // Rotate 90° around Y to swap X↔Z, then center width on X.
+    geo.rotateY(Math.PI / 2);
+    geo.translate(0, 0, 0);
+    geo.center();
+    // Re-align bottom to Y=0
+    geo.computeBoundingBox();
+    const minY = geo.boundingBox.min.y;
+    geo.translate(0, -minY, 0);
+    return geo;
+}
+
+function makeCarBody() {
+    // Sedan body — rounded hood and trunk, ~4 units long, ~0.7 tall
+    const s = new THREE.Shape();
+    s.moveTo(-2, 0);        // rear bottom
+    s.lineTo(-2, 0.5);      // rear face
+    s.quadraticCurveTo(-1.9, 0.7, -1.6, 0.7); // rear top curve
+    s.lineTo(1.4, 0.7);     // top flat
+    s.quadraticCurveTo(1.8, 0.7, 2, 0.4);  // front hood curve
+    s.lineTo(2, 0.15);      // front face
+    s.quadraticCurveTo(1.9, 0, 1.7, 0);    // front bottom curve
+    s.lineTo(-1.7, 0);      // bottom
+    s.quadraticCurveTo(-1.9, 0, -2, 0);    // rear bottom curve
+    return extrudeSideProfile(s, 1.8);
+}
+
+function makeCarTop() {
+    // Sedan cabin — windshield slope, curved roof
+    const s = new THREE.Shape();
+    s.moveTo(-0.8, 0);       // rear of cabin bottom
+    s.lineTo(-0.8, 0.15);    // rear pillar start
+    s.quadraticCurveTo(-0.7, 0.55, -0.3, 0.58); // rear window curve
+    s.lineTo(0.3, 0.58);     // roof
+    s.quadraticCurveTo(0.6, 0.55, 0.85, 0.2);  // windshield slope
+    s.lineTo(0.85, 0);       // front pillar bottom
+    s.lineTo(-0.8, 0);
+    return extrudeSideProfile(s, 1.5);
+}
+
+function makeSuvBody() {
+    // SUV body — taller, boxier but still rounded
+    const s = new THREE.Shape();
+    s.moveTo(-2.1, 0);
+    s.lineTo(-2.1, 0.7);
+    s.quadraticCurveTo(-2, 0.9, -1.7, 0.9);
+    s.lineTo(1.5, 0.9);
+    s.quadraticCurveTo(1.9, 0.9, 2.1, 0.5);
+    s.lineTo(2.1, 0.15);
+    s.quadraticCurveTo(2, 0, 1.8, 0);
+    s.lineTo(-1.8, 0);
+    s.quadraticCurveTo(-2, 0, -2.1, 0);
+    return extrudeSideProfile(s, 2.0);
+}
+
+function makeSuvTop() {
+    // SUV cabin — tall, more upright
+    const s = new THREE.Shape();
+    s.moveTo(-1.2, 0);
+    s.lineTo(-1.2, 0.3);
+    s.quadraticCurveTo(-1.1, 0.65, -0.6, 0.68);
+    s.lineTo(0.5, 0.68);
+    s.quadraticCurveTo(0.9, 0.65, 1.1, 0.25);
+    s.lineTo(1.1, 0);
+    s.lineTo(-1.2, 0);
+    return extrudeSideProfile(s, 1.7);
+}
+
+function makePickupBody() {
+    // Pickup body — long, lower
+    const s = new THREE.Shape();
+    s.moveTo(-2.25, 0);
+    s.lineTo(-2.25, 0.5);
+    s.quadraticCurveTo(-2.15, 0.7, -1.8, 0.7);
+    s.lineTo(1.6, 0.7);
+    s.quadraticCurveTo(2, 0.7, 2.25, 0.4);
+    s.lineTo(2.25, 0.15);
+    s.quadraticCurveTo(2.15, 0, 2, 0);
+    s.lineTo(-2, 0);
+    s.quadraticCurveTo(-2.15, 0, -2.25, 0);
+    return extrudeSideProfile(s, 1.9);
+}
+
+function makePickupCab() {
+    // Pickup cab — shorter, upright
+    const s = new THREE.Shape();
+    s.moveTo(-0.6, 0);
+    s.lineTo(-0.6, 0.2);
+    s.quadraticCurveTo(-0.5, 0.65, -0.1, 0.68);
+    s.lineTo(0.3, 0.68);
+    s.quadraticCurveTo(0.55, 0.65, 0.6, 0.2);
+    s.lineTo(0.6, 0);
+    s.lineTo(-0.6, 0);
+    return extrudeSideProfile(s, 1.7);
+}
+
 // Shared geometries (created once)
 let sharedGeo = null;
 let sharedMat = null;
 
 function initSharedAssets() {
     if (sharedGeo) return;
-
     sharedGeo = {
         // House parts
         houseBody: new THREE.BoxGeometry(6, 3, 5),
@@ -75,7 +190,7 @@ function initSharedAssets() {
         // Fence
         fence: new THREE.BoxGeometry(0.1, 0.8, LOT_WIDTH - 1),
 
-        // Cars
+        // Cars — simple boxes (will be replaced by sprites)
         carBody: new THREE.BoxGeometry(2, 0.7, 4),
         carTop: new THREE.BoxGeometry(1.6, 0.6, 2),
         carWheel: new THREE.CylinderGeometry(0.25, 0.25, 0.15, 8),
@@ -118,47 +233,91 @@ function initSharedAssets() {
     };
 
     sharedMat = {
-        road: new THREE.MeshLambertMaterial({ color: 0x3a3a3a }),
-        sidewalk: new THREE.MeshLambertMaterial({ color: 0xb0b0b0 }),
-        door: new THREE.MeshLambertMaterial({ color: 0x5a3a1a }),
-        window: new THREE.MeshLambertMaterial({ color: 0x88bbdd }),
-        trunk: new THREE.MeshLambertMaterial({ color: 0x5a3a1a }),
-        canopy: new THREE.MeshLambertMaterial({ color: 0x2d6b1e }),
-        canopyDark: new THREE.MeshLambertMaterial({ color: 0x1a4a10 }),
-        fence: new THREE.MeshLambertMaterial({ color: 0xf0f0f0 }),
-        driveway: new THREE.MeshLambertMaterial({ color: 0x808080 }),
-        mailboxPost: new THREE.MeshLambertMaterial({ color: 0x444444 }),
-        mailbox: new THREE.MeshLambertMaterial({ color: 0x2244aa }),
-        wheelMat: new THREE.MeshLambertMaterial({ color: 0x222222 }),
-        windowTint: new THREE.MeshLambertMaterial({ color: 0x334455 }),
-        stopSignPost: new THREE.MeshLambertMaterial({ color: 0x888888 }),
-        stopSign: new THREE.MeshBasicMaterial({ color: 0xcc0000, side: THREE.DoubleSide }),
+        road: new THREE.MeshStandardMaterial({ color: 0x6B6B6B, flatShading: true, roughness: 0.9 }),
+        sidewalk: new THREE.MeshStandardMaterial({ color: 0xBDBDBD, flatShading: true, roughness: 0.85 }),
+        door: new THREE.MeshStandardMaterial({ color: 0x5C3A1E, flatShading: true, roughness: 0.9 }),
+        window: new THREE.MeshStandardMaterial({ color: 0xAADDFF, flatShading: true, roughness: 0.1, metalness: 0.2, emissive: 0x223344, emissiveIntensity: 0.3 }),
+        trunk: new THREE.MeshStandardMaterial({ color: 0x6B4226, flatShading: true, roughness: 0.9 }),
+        canopy: new THREE.MeshStandardMaterial({ color: 0x66BB6A, flatShading: true, roughness: 0.8 }),
+        canopyDark: new THREE.MeshStandardMaterial({ color: 0x43A047, flatShading: true, roughness: 0.8 }),
+        fence: new THREE.MeshStandardMaterial({ color: 0xD7CCC8, flatShading: true, roughness: 0.8 }),
+        driveway: new THREE.MeshStandardMaterial({ color: 0x9E9E9E, flatShading: true, roughness: 0.9 }),
+        mailboxPost: new THREE.MeshStandardMaterial({ color: 0x555555, flatShading: true, roughness: 0.7, metalness: 0.3 }),
+        mailbox: new THREE.MeshStandardMaterial({ color: 0x1565C0, flatShading: true, roughness: 0.6, metalness: 0.2 }),
+        wheelMat: new THREE.MeshStandardMaterial({ color: 0x212121, flatShading: true, roughness: 0.5 }),
+        windowTint: new THREE.MeshStandardMaterial({ color: 0x37474F, flatShading: true, roughness: 0.2, metalness: 0.1 }),
+        stopSignPost: new THREE.MeshStandardMaterial({ color: 0x757575, flatShading: true, roughness: 0.6, metalness: 0.4 }),
+        stopSign: new THREE.MeshStandardMaterial({ color: 0xD32F2F, flatShading: true, roughness: 0.5, side: THREE.DoubleSide }),
 
         // House detail materials
-        porch: new THREE.MeshLambertMaterial({ color: 0x8B7355 }), // wood tone
-        porchPost: new THREE.MeshLambertMaterial({ color: 0xf0f0f0 }),
-        chimney: new THREE.MeshLambertMaterial({ color: 0x8B4513 }), // brick red-brown
-        acUnit: new THREE.MeshLambertMaterial({ color: 0xCCCCCC }),
-        frontSteps: new THREE.MeshLambertMaterial({ color: 0x999999 }),
+        porch: new THREE.MeshStandardMaterial({ color: 0xA1887F, flatShading: true, roughness: 0.8 }),
+        porchPost: new THREE.MeshStandardMaterial({ color: 0xECEFF1, flatShading: true, roughness: 0.7 }),
+        chimney: new THREE.MeshStandardMaterial({ color: 0x8D6E63, flatShading: true, roughness: 0.9 }),
+        acUnit: new THREE.MeshStandardMaterial({ color: 0xBDBDBD, flatShading: true, roughness: 0.5, metalness: 0.3 }),
+        frontSteps: new THREE.MeshStandardMaterial({ color: 0xBCAAA4, flatShading: true, roughness: 0.9 }),
 
         // Car detail materials
-        headlight: new THREE.MeshLambertMaterial({ color: 0xFFFFAA }),
-        taillight: new THREE.MeshLambertMaterial({ color: 0xCC0000 }),
-        bumper: new THREE.MeshLambertMaterial({ color: 0x888888 }),
-        licensePlate: new THREE.MeshLambertMaterial({ color: 0xF0F0F0 }),
+        headlight: new THREE.MeshStandardMaterial({ color: 0xFFF9C4, flatShading: true, emissive: 0xFFFF00, emissiveIntensity: 0.5, roughness: 0.2 }),
+        taillight: new THREE.MeshStandardMaterial({ color: 0xC62828, flatShading: true, emissive: 0xFF0000, emissiveIntensity: 0.3, roughness: 0.3 }),
+        bumper: new THREE.MeshStandardMaterial({ color: 0x9E9E9E, flatShading: true, roughness: 0.4, metalness: 0.5 }),
+        licensePlate: new THREE.MeshStandardMaterial({ color: 0xF5F5F5, flatShading: true, roughness: 0.6 }),
     };
+
+    // Store original colors and apply initial sepia tint to all shared materials
+    for (const mat of Object.values(sharedMat)) {
+        applyTint(mat, TINT_AMOUNT);
+    }
 }
 
 export class NeighborhoodManager {
     constructor(scene) {
         this.scene = scene;
         this.chunks = new Map();
-        this.colliders = new Map(); // chunk key → array of {x, z, hw, hd, height} AABBs
+        this.colliders = new Map();
         this.droneChunkX = null;
         this.droneChunkZ = null;
-        this.violationSpots = []; // populated during generation for violation system
+        this.violationSpots = [];
+        this.liberatedZones = []; // {x, z, radius}
+        this.chunkMaterials = new Map(); // chunk key → array of per-chunk materials (house/car)
+        this.tintDirty = false;
 
         initSharedAssets();
+    }
+
+    setLiberatedZones(zones) {
+        this.liberatedZones = zones;
+        this.tintDirty = true;
+    }
+
+    updateTinting() {
+        if (!this.tintDirty) return;
+        this.tintDirty = false;
+
+        // Shared materials (roads, sidewalks, ground) stay fully tinted always.
+        // Only per-chunk materials (houses, cars) change within liberated zones.
+
+        // Update per-chunk materials based on distance to liberated zones
+        for (const [key, mats] of this.chunkMaterials) {
+            const [cx, cz] = key.split(',').map(Number);
+            const chunkCenterX = cx * CHUNK_SIZE + CHUNK_SIZE / 2;
+            const chunkCenterZ = cz * CHUNK_SIZE + CHUNK_SIZE / 2;
+
+            // Find best (lowest) tint amount for this chunk
+            let bestTint = TINT_AMOUNT;
+            for (const zone of this.liberatedZones) {
+                const dist = distance2D(chunkCenterX, chunkCenterZ, zone.x, zone.z);
+                if (dist < zone.radius) {
+                    const zoneTint = TINT_AMOUNT * (dist / zone.radius) * 0.3;
+                    bestTint = Math.min(bestTint, zoneTint);
+                }
+            }
+
+            for (const mat of mats) {
+                if (mat._originalColor) {
+                    mat.color.copy(tintColor(mat._originalColor, bestTint));
+                }
+            }
+        }
     }
 
     // Check drone against all nearby colliders. Returns {hit, pushX, pushZ}
@@ -229,6 +388,7 @@ export class NeighborhoodManager {
                 this.disposeChunk(chunk);
                 this.chunks.delete(key);
                 this.colliders.delete(key);
+                this.chunkMaterials.delete(key);
             }
         }
     }
@@ -237,10 +397,24 @@ export class NeighborhoodManager {
         const key = `${cx},${cz}`;
         const group = new THREE.Group();
         const chunkColliders = [];
+        const chunkMats = []; // track per-house/car materials for tinting
         const rng = seededRandom(cx * 73856093 ^ cz * 19349669);
 
         const worldX = cx * CHUNK_SIZE;
         const worldZ = cz * CHUNK_SIZE;
+
+        // Skip suburban content outside compound walls — city skyline handles that zone
+        const chunkCenterDist = Math.sqrt(
+            (cx * CHUNK_SIZE + CHUNK_SIZE / 2) ** 2 +
+            (cz * CHUNK_SIZE + CHUNK_SIZE / 2) ** 2
+        );
+        if (chunkCenterDist > 195) {
+            this.scene.add(group);
+            this.chunks.set(key, group);
+            this.colliders.set(key, chunkColliders);
+            this.chunkMaterials.set(key, chunkMats);
+            return;
+        }
 
         // Skip the starting chunk (0,0) center — drone launch pad
         const isStartChunk = cx === 0 && cz === 0;
@@ -255,7 +429,7 @@ export class NeighborhoodManager {
         // NS road (left edge of chunk)
         const road = new THREE.Mesh(sharedGeo.road, sharedMat.road);
         road.rotation.x = -Math.PI / 2;
-        road.position.set(roadLeftX, 0.01, worldZ + CHUNK_SIZE / 2);
+        road.position.set(roadLeftX, 0.05, worldZ + CHUNK_SIZE / 2);
         road.receiveShadow = true;
         group.add(road);
 
@@ -265,7 +439,7 @@ export class NeighborhoodManager {
             sharedMat.road
         );
         roadEW.rotation.x = -Math.PI / 2;
-        roadEW.position.set(worldX + CHUNK_SIZE / 2, 0.01, roadBottomZ);
+        roadEW.position.set(worldX + CHUNK_SIZE / 2, 0.05, roadBottomZ);
         roadEW.receiveShadow = true;
         group.add(roadEW);
 
@@ -278,28 +452,28 @@ export class NeighborhoodManager {
         // Left side (right of this chunk's NS road)
         const swLeft = new THREE.Mesh(new THREE.PlaneGeometry(SIDEWALK_WIDTH, swLength), sharedMat.sidewalk);
         swLeft.rotation.x = -Math.PI / 2;
-        swLeft.position.set(roadLeftX + swOffset, 0.02, swCenter);
+        swLeft.position.set(roadLeftX + swOffset, 0.06, swCenter);
         swLeft.receiveShadow = true;
         group.add(swLeft);
 
         // Right side (left of the next chunk's NS road)
         const swRight = new THREE.Mesh(new THREE.PlaneGeometry(SIDEWALK_WIDTH, swLength), sharedMat.sidewalk);
         swRight.rotation.x = -Math.PI / 2;
-        swRight.position.set(worldX + CHUNK_SIZE - swOffset, 0.02, swCenter);
+        swRight.position.set(worldX + CHUNK_SIZE - swOffset, 0.06, swCenter);
         swRight.receiveShadow = true;
         group.add(swRight);
 
         // Bottom side (top of this chunk's EW road)
         const swBottom = new THREE.Mesh(new THREE.PlaneGeometry(swLength, SIDEWALK_WIDTH), sharedMat.sidewalk);
         swBottom.rotation.x = -Math.PI / 2;
-        swBottom.position.set(swCenterX, 0.02, roadBottomZ + swOffset);
+        swBottom.position.set(swCenterX, 0.06, roadBottomZ + swOffset);
         swBottom.receiveShadow = true;
         group.add(swBottom);
 
         // Top side (bottom of the next chunk's EW road)
         const swTop = new THREE.Mesh(new THREE.PlaneGeometry(swLength, SIDEWALK_WIDTH), sharedMat.sidewalk);
         swTop.rotation.x = -Math.PI / 2;
-        swTop.position.set(swCenterX, 0.02, worldZ + CHUNK_SIZE - swOffset);
+        swTop.position.set(swCenterX, 0.06, worldZ + CHUNK_SIZE - swOffset);
         swTop.receiveShadow = true;
         group.add(swTop);
 
@@ -344,9 +518,8 @@ export class NeighborhoodManager {
                 if (rng() < 0.15) continue; // 85% chance to place
                 const houseX = roadLeftX + setback;
                 const houseZ = startZ + i * spacingZ + spacingZ / 2;
-                this.addHouse(group, houseX, houseZ, rng, true, 1);
+                this.addHouse(group, houseX, houseZ, rng, true, 1, chunkMats);
                 housePositions.push({ x: houseX, z: houseZ });
-                // House collider: body is 5 wide x 6 deep when facingNS (rotated)
                 chunkColliders.push({ x: houseX, z: houseZ, hw: 3, hd: 4, height: 5 });
 
                 if (rng() < 0.4) {
@@ -358,8 +531,8 @@ export class NeighborhoodManager {
                 }
             }
 
-            // Row facing the bottom (EW) road — houses inside the block
-            const startX = worldX + setback + 2; // start past where NS houses sit (avoid corner overlap)
+            // Row facing the bottom (EW) road
+            const startX = worldX + setback + 2;
             const availX = CHUNK_SIZE - setback - 5;
             const spacingX = availX / housesPerRow;
 
@@ -367,7 +540,7 @@ export class NeighborhoodManager {
                 if (rng() < 0.15) continue;
                 const houseX = startX + i * spacingX + spacingX / 2;
                 const houseZ = roadBottomZ + setback;
-                this.addHouse(group, houseX, houseZ, rng, false, 1);
+                this.addHouse(group, houseX, houseZ, rng, false, 1, chunkMats);
                 housePositions.push({ x: houseX, z: houseZ });
                 // House collider: body is 6 wide x 5 deep when facingEW (default)
                 chunkColliders.push({ x: houseX, z: houseZ, hw: 4, hd: 3, height: 5 });
@@ -402,7 +575,7 @@ export class NeighborhoodManager {
         if (rng() < 0.5) {
             const carZ = worldZ + STREET_WIDTH + 2 + rng() * (CHUNK_SIZE - STREET_WIDTH - 4);
             const carX = roadLeftX + STREET_WIDTH / 2 - 1.5;
-            this.addCar(group, carX, carZ, 0, rng);
+            this.addCar(group, carX, carZ, 0, rng, chunkMats);
             chunkColliders.push({ x: carX, z: carZ, hw: 1.2, hd: 2.5, height: 2 });
         }
 
@@ -410,22 +583,28 @@ export class NeighborhoodManager {
         if (rng() < 0.4) {
             const carX = worldX + STREET_WIDTH + 2 + rng() * (CHUNK_SIZE - STREET_WIDTH - 4);
             const carZ = roadBottomZ + STREET_WIDTH / 2 - 1.5;
-            this.addCar(group, carX, carZ, Math.PI / 2, rng);
+            this.addCar(group, carX, carZ, Math.PI / 2, rng, chunkMats);
             chunkColliders.push({ x: carX, z: carZ, hw: 2.5, hd: 1.2, height: 2 });
         }
 
         this.scene.add(group);
         this.chunks.set(key, group);
         this.colliders.set(key, chunkColliders);
+        this.chunkMaterials.set(key, chunkMats);
     }
 
-    addHouse(group, x, z, rng, facingNS, side) {
+    addHouse(group, x, z, rng, facingNS, side, chunkMats = null) {
         const colorIdx = Math.floor(rng() * HOUSE_COLORS.length);
         const roofIdx = Math.floor(rng() * ROOF_COLORS.length);
         const shutterIdx = Math.floor(rng() * SHUTTER_COLORS.length);
-        const houseMat = new THREE.MeshLambertMaterial({ color: HOUSE_COLORS[colorIdx] });
-        const roofMat = new THREE.MeshLambertMaterial({ color: ROOF_COLORS[roofIdx] });
-        const shutterMat = new THREE.MeshLambertMaterial({ color: SHUTTER_COLORS[shutterIdx] });
+        const houseMat = new THREE.MeshStandardMaterial({ color: HOUSE_COLORS[colorIdx], flatShading: true, roughness: 0.85 });
+        const roofMat = new THREE.MeshStandardMaterial({ color: ROOF_COLORS[roofIdx], flatShading: true, roughness: 0.8 });
+        const shutterMat = new THREE.MeshStandardMaterial({ color: SHUTTER_COLORS[shutterIdx], flatShading: true, roughness: 0.7 });
+        // Tint per-house materials for oppressed look
+        applyTint(houseMat, TINT_AMOUNT);
+        applyTint(roofMat, TINT_AMOUNT);
+        applyTint(shutterMat, TINT_AMOUNT);
+        if (chunkMats) chunkMats.push(houseMat, roofMat, shutterMat);
 
         // House body — rotated so the wide side (6 units) faces the road
         // BoxGeometry(6, 3, 5): 6 is X (width), 5 is Z (depth) by default
@@ -625,9 +804,9 @@ export class NeighborhoodManager {
             // Car in driveway (50% of driveways) — parked halfway down
             if (rng() < 0.5) {
                 if (facingNS) {
-                    this.addCar(group, x - side * (doorOffset + 3), z + 2, Math.PI / 2, rng);
+                    this.addCar(group, x - side * (doorOffset + 3), z + 2, Math.PI / 2, rng, chunkMats);
                 } else {
-                    this.addCar(group, x + 2, z - side * (doorOffset + 3), 0, rng);
+                    this.addCar(group, x + 2, z - side * (doorOffset + 3), 0, rng, chunkMats);
                 }
             }
         }
@@ -661,6 +840,24 @@ export class NeighborhoodManager {
         }
     }
 
+    addSpriteHouse(group, x, z, facingNS, side) {
+        // Billboard sprite house — always faces camera
+        const mat = new THREE.SpriteMaterial({
+            map: spriteTextures.cyberHouse,
+            transparent: true,
+            alphaTest: 0.1,
+        });
+        const sprite = new THREE.Sprite(mat);
+        // Scale to match house proportions (~8 wide, ~8 tall based on 862x824 aspect)
+        const scale = 8;
+        const aspect = 862 / 824;
+        sprite.scale.set(scale * aspect, scale, 1);
+        // Position: center of sprite at half height so bottom sits on ground
+        sprite.position.set(x, scale / 2, z);
+        sprite.castShadow = false;
+        group.add(sprite);
+    }
+
     addTree(group, x, z, rng) {
         const trunk = new THREE.Mesh(sharedGeo.trunk, sharedMat.trunk);
         trunk.position.set(x, 1, z);
@@ -679,10 +876,12 @@ export class NeighborhoodManager {
         group.add(canopy);
     }
 
-    addCar(group, x, z, rotation, rng) {
+    addCar(group, x, z, rotation, rng, chunkMats = null) {
         const type = rng();
         const colorIdx = Math.floor(rng() * CAR_COLORS.length);
-        const carMat = new THREE.MeshLambertMaterial({ color: CAR_COLORS[colorIdx] });
+        const carMat = new THREE.MeshStandardMaterial({ color: CAR_COLORS[colorIdx], flatShading: true, roughness: 0.4, metalness: 0.2 });
+        applyTint(carMat, TINT_AMOUNT);
+        if (chunkMats) chunkMats.push(carMat);
 
         const carGroup = new THREE.Group();
         carGroup.position.set(x, 0, z);

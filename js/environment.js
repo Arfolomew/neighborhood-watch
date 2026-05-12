@@ -1,27 +1,30 @@
 // Environment - lighting, sky, fog, ground
 
 import * as THREE from 'three';
+import { lerp } from './utils.js';
 
 export class Environment {
     constructor(scene) {
         this.scene = scene;
+        this.liberationProgress = 0;
+        this.targetLiberation = 0;
         this.setup();
     }
 
     setup() {
-        // Sky color
+        // Clear blue sky
         this.scene.background = new THREE.Color(0x87CEEB);
 
-        // Fog to hide chunk edges
-        this.scene.fog = new THREE.Fog(0x87CEEB, 80, 200);
+        // Fog — pushed out far enough to see the skyline cylinder
+        this.scene.fog = new THREE.Fog(0xC8D8E8, 100, 320);
 
-        // Hemisphere light (sky + ground bounce)
-        const hemi = new THREE.HemisphereLight(0x87CEEB, 0x3E5E14, 0.6);
-        this.scene.add(hemi);
+        // Hemisphere light — bright sky + warm ground bounce
+        this.hemi = new THREE.HemisphereLight(0xB1E1FF, 0xB97A20, 1.2);
+        this.scene.add(this.hemi);
 
-        // Overdriven directional sun
-        this.sun = new THREE.DirectionalLight(0xFFF4D6, 1.5);
-        this.sun.position.set(50, 30, 30);
+        // Main sun — bright warm directional
+        this.sun = new THREE.DirectionalLight(0xFFEED5, 2.5);
+        this.sun.position.set(40, 25, 30);
         this.sun.castShadow = true;
         this.sun.shadow.mapSize.set(2048, 2048);
         this.sun.shadow.camera.near = 1;
@@ -33,32 +36,39 @@ export class Environment {
         this.sun.shadow.bias = -0.001;
         this.scene.add(this.sun);
 
-        // Ambient fill
-        const ambient = new THREE.AmbientLight(0xffffff, 0.3);
-        this.scene.add(ambient);
+        // Cool fill from opposite side
+        this.fill = new THREE.DirectionalLight(0x6688CC, 0.6);
+        this.fill.position.set(-30, 10, -20);
+        this.scene.add(this.fill);
 
-        // Ground plane (follows drone so it never runs out)
-        const groundGeo = new THREE.PlaneGeometry(2000, 2000);
-        const groundMat = new THREE.MeshLambertMaterial({ color: 0x4a8c3f, fog: false });
-        this.ground = new THREE.Mesh(groundGeo, groundMat);
+        // Ground plane
+        const groundGeo = new THREE.PlaneGeometry(4000, 4000);
+        this.groundMat = new THREE.MeshStandardMaterial({
+            color: 0x66BB6A,
+            flatShading: true,
+            roughness: 0.9,
+        });
+        this.ground = new THREE.Mesh(groundGeo, this.groundMat);
         this.ground.rotation.x = -Math.PI / 2;
         this.ground.position.y = -0.01;
         this.ground.receiveShadow = true;
         this.scene.add(this.ground);
     }
 
+    setLiberationProgress(pct) {
+        this.targetLiberation = pct;
+    }
+
     update(dt, dronePosition) {
+        this.liberationProgress = lerp(this.liberationProgress, this.targetLiberation, dt * 2);
+
         // Move shadow camera to follow drone
         this.sun.position.set(
-            dronePosition.x + 50,
-            30,
+            dronePosition.x + 40,
+            25,
             dronePosition.z + 30
         );
         this.sun.target.position.set(dronePosition.x, 0, dronePosition.z);
         this.sun.target.updateMatrixWorld();
-
-        // Keep ground centered under drone
-        this.ground.position.x = dronePosition.x;
-        this.ground.position.z = dronePosition.z;
     }
 }
